@@ -23,8 +23,10 @@ class StandbyBypassTests(unittest.TestCase):
    with self.subTest(old=old,new=new):self.assertIsNone(parse(FRAME.replace(old,new))['transmitting'])
  def test_atu_setters_confirm_once_with_observed_standby(self):
   s,t=self.session()
-  for action,setter in [('atu_in','^AMI;'),('atu_bypass','^AMB;')]:
-   self.assertEqual(s.action(action)['status'],'confirmed');self.assertEqual(t.writes.count(setter),1)
+  for action,setter,message in [('atu_in','^AMI;','ATU in confirmed.'),('atu_bypass','^AMB;','ATU bypass confirmed.')]:
+   result=s.action(action)
+   self.assertEqual(result['message'],message)
+   self.assertEqual(result['status'],'confirmed');self.assertEqual(t.writes.count(setter),1)
  def test_unknown_or_active_frames_prevent_setter_after_previous_idle(self):
   for frame in (FRAME.replace('Bias:0','Bias:1'),FRAME.replace('KeyIn:0','KeyIn:1'),FRAME.replace('3T:0','3T:1'),FRAME.replace('PA STBY','PA OPER')):
    with self.subTest(frame=frame):

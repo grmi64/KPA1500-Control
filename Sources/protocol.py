@@ -170,4 +170,5 @@ class Session:
    if name in ('antenna_1','antenna_2'):
     message='Antenna selection was not confirmed. Check the amplifier antenna configuration for the current band; the requested antenna may be disabled. Command sent once.'
    return {'status':'unconfirmed','message':message,'action':name}
-  return {'status':'confirmed','message':('Minimum fan speed '+('Auto' if reported==0 else str(reported))+' confirmed.' if name.startswith('fan_') else 'Antenna '+str(reported)+' reported.' if name=='antenna_next' else name.replace('_',' ').capitalize()+' confirmed.'),'action':name}
+  label = {'atu_in':'ATU in', 'atu_bypass':'ATU bypass'}.get(name, name.replace('_',' ').capitalize())
+  return {'status':'confirmed','message':('Minimum fan speed '+('Auto' if reported==0 else str(reported))+' confirmed.' if name.startswith('fan_') else 'Antenna '+str(reported)+' reported.' if name=='antenna_next' else label+' confirmed.'),'action':name}

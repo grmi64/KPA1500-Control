@@ -9,4 +9,13 @@ for(const theme of ['dark','light']){
 assert.equal(bands.power.max,1900);console.log('PASS: meter color thresholds, blends, anchored scales, light/dark contrast and missing-data clearing.');
 
 for(const [watts,width] of [[0,0],[950,50],[1900,100],[2100,100]]){const bar={style:{}};apply(null,bar,'power',watts);assert.equal(parseFloat(bar.style.width),width);}
-const fs=require('fs'),html=fs.readFileSync('Sources/index.html','utf8'),app=fs.readFileSync('Sources/app.js','utf8');assert.match(html,/aria-label="Forward power"[^>]*aria-valuemax="1900"/);assert.match(html,/<span>950<\/span><span>1,900 W<\/span>/);assert.match(app,/live\?'CONNECTED'/);
+const fs=require('fs'),html=fs.readFileSync('Sources/index.html','utf8'),app=fs.readFileSync('Sources/app.js','utf8');assert.match(html,/aria-label="Forward power"[^>]*aria-valuemax="1900"/);assert.match(html,/<span>950<\/span><span>1,900 W<\/span>/);
+const badge=app.slice(app.indexOf('const connected='),app.indexOf(';',app.indexOf("$('connectionStatus').textContent="))+1);
+function connectionLabel(live,state){
+ const node={};
+ require('node:vm').runInNewContext(badge,{live,state,simulated:false,$:()=>node});
+ return node.textContent;
+}
+assert.equal(connectionLabel(true,{status:'live'}),'CONNECTED');
+assert.equal(connectionLabel(false,{status:'powered_off',off_reply_current:true}),'CONNECTED');
+assert.equal(connectionLabel(false,{status:'powered_off',off_reply_current:false}),'OFFLINE');
