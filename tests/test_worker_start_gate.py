@@ -6,9 +6,6 @@ import engine
 class Channel(queue.Queue):
  def cancel_join_thread(self):pass
  def close(self):self.closed=True
-class End:
- def poll(self):return False
- def close(self):self.closed=True
 class DelayedProcess:
  def __init__(self,stop,mode='live'):
   self.stop=stop;self.mode=mode;self.entered=threading.Event();self.release=threading.Event();self.pid=None;self.exitcode=None;self.alive=False;self.starts=0
@@ -30,7 +27,7 @@ class WorkerStartGateTests(unittest.TestCase):
    def connect():
     try:c.connect(dict(mode='simulator'))
     except BaseException as exc:errors.append(exc)
-   with patch('engine.multiprocessing.Queue',side_effect=Channel),patch('engine.multiprocessing.Pipe',side_effect=lambda **kw:(End(),End())),patch('engine.StopFlag',return_value=stop),patch('engine.multiprocessing.Process',return_value=p) as factory:
+   with patch('engine.multiprocessing.Queue',side_effect=Channel),patch('engine.StopFlag',return_value=stop),patch('engine.multiprocessing.Process',return_value=p) as factory:
     thread=threading.Thread(target=connect);thread.start()
     try:
      self.assertTrue(p.entered.wait(3));yield c,p,thread,errors,factory

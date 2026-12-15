@@ -1,6 +1,7 @@
 import pathlib,sys,time,tempfile,unittest
 from unittest.mock import patch,MagicMock
 sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]/'Sources'))
+from reader_mailbox import ReaderEvents
 from protocol import Session,parse
 from simulator import SimulatorTransport
 from engine import Controller
@@ -100,9 +101,8 @@ class PowerControllerTests(unittest.TestCase):
 
 class GenericMACDiscoveryTests(unittest.TestCase):
  def test_controller_saves_reported_mac_for_any_amplifier(self):
-  import queue
   with tempfile.TemporaryDirectory() as d:
-   c=Controller(pathlib.Path(d)/'settings.json');c.events=queue.Queue()
+   c=Controller(pathlib.Path(d)/'settings.json');c.events=ReaderEvents()
    try:
     for address in ['54:10:EC:12:34:56','00:11:22:33:44:66']:
      c.events.put(('identity',address));c.pump();self.assertEqual(Controller(c.settings).config['wake_mac'],address)

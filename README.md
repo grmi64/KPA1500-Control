@@ -2,7 +2,7 @@
 
 Standalone KPA1500 amplifier monitoring and controls for macOS and Windows.
 
-**[Download Mac 0.1.28/build 37](https://dxcaliber.com/downloads#kpa1500)** — Apple silicon, macOS 12 or later. Sign in with an approved beta account to download the notarized DMG.
+**[Download Mac 0.1.29/build 38](https://dxcaliber.com/downloads#kpa1500)** — Apple silicon, macOS 12 or later. Sign in with an approved beta account to download the notarized DMG.
 
 **[Download Windows Preview 0.1.25/build 27](https://github.com/grmi64/KPA1500-Control/releases/tag/v0.1.25-windows-preview-build27)**: signed portable ZIP for Windows 11 x64. Verify the included SHA256 checksum, extract the entire folder, and open `KPA1500 Control.exe`. Microsoft Edge WebView2 Evergreen Runtime is required. Normal launch opens Hardware control, disconnected; explicit Read-only and Hardware control launch modes are documented in [WINDOWS.md](WINDOWS.md).
 

@@ -1,9 +1,8 @@
 """Windows host with explicit Simulation, Read-only and Hardware control launch modes."""
 import argparse,json,logging,multiprocessing,os,secrets,sys,threading,time
 from pathlib import Path
-from http.server import ThreadingHTTPServer
+from server import LocalServer as ThreadingHTTPServer, handler_for
 from engine import Controller
-from server import handler_for
 from platform_paths import data_directory,settings_path
 from windows_instance import Instance
 from windows_close import CloseCoordinator

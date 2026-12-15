@@ -1,6 +1,7 @@
-import pathlib,queue,sys,tempfile,types,unittest
+import pathlib,sys,tempfile,types,unittest
 from unittest.mock import Mock,patch
 sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]/'Sources'))
+from reader_mailbox import ReaderEvents
 from engine import Controller
 from windows_app import DisplayBridge,normal_window_size
 
@@ -43,7 +44,7 @@ class OfflineLabelTests(unittest.TestCase):
    self.assertIsNone(c.worker)
  def test_worker_error_cannot_clear_offline_label(self):
   with tempfile.TemporaryDirectory() as directory:
-   c=Controller(pathlib.Path(directory)/'review.json',offline_only=True);c.events=queue.Queue();c.events.put(('error','Synthetic worker error'))
+   c=Controller(pathlib.Path(directory)/'review.json',offline_only=True);c.events=ReaderEvents();c.events.put(('error','Synthetic worker error'))
    snap=c.snapshot();self.assertEqual(snap['state']['status'],'error');self.assertTrue(snap['state']['demo']);c.events=None
  def test_normal_hardware_session_is_not_mislabeled(self):
   with tempfile.TemporaryDirectory() as directory:

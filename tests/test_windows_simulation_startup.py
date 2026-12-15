@@ -10,10 +10,9 @@ _real_worker=engine.worker_main
 def fail_once_worker(config,events,commands,stop):
  marker=Path(config['_startup_test_marker'])
  if marker.exists():return _real_worker(config,events,commands,stop)
- marker.write_text(str(os.getpid()));events.cancel_join_thread()
+ marker.write_text(str(os.getpid()))
  outcome=[('error','[WinError 6] The handle is invalid')]
- try:config['_completion'].send(outcome)
- finally:config['_completion'].close()
+ config['_completion'].send(outcome)
 
 class InitialSimulationTests(unittest.TestCase):
  class Controller:

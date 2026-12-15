@@ -2,6 +2,7 @@
 import pathlib,queue,sys,tempfile,unittest
 from unittest.mock import Mock,patch
 sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]/'Sources'))
+from reader_mailbox import ReaderEvents
 import engine
 from protocol import Session,FAST,SLOW
 from simulator import SimulatorTransport
@@ -45,7 +46,7 @@ class FreshPowerPublicationTests(unittest.TestCase):
   wire=wire or TimedSimulator(self.clock);amp=Session(wire);amp.on_power=publish;return amp,wire
  def test_fresh_cache_is_visible_while_later_query_is_still_running(self):
   with tempfile.TemporaryDirectory() as d:
-   c=engine.Controller(pathlib.Path(d)/'settings.json',offline_only=True);c.events=queue.Queue();c.state=dict(status='live',age_seconds=2.3,forward_watts=0,demo=True);c.received=self.clock.now;observed=[]
+   c=engine.Controller(pathlib.Path(d)/'settings.json',offline_only=True);c.events=ReaderEvents();c.state=dict(status='live',age_seconds=2.3,forward_watts=0,demo=True);c.received=self.clock.now;observed=[]
    amp,wire=self.session(publish=lambda state:c.events.put(('state',dict(state,demo=True))))
    def during_read(tag):
     if tag==b'^PWR;' and not observed:
@@ -74,7 +75,7 @@ class FreshPowerPublicationTests(unittest.TestCase):
  def test_powered_off_reply_only_confirms_connection_while_fresh_with_a_reader(self):
   with tempfile.TemporaryDirectory() as d:
    c=engine.Controller(pathlib.Path(d)/'settings.json')
-   c.events=queue.Queue()
+   c.events=ReaderEvents()
    reader=Mock(pid=123)
    c.worker=reader
    stamp=self.clock.now
@@ -101,11 +102,11 @@ class FreshPowerPublicationTests(unittest.TestCase):
  def test_delayed_early_state_cannot_make_old_reading_live_on_arrival(self):
   _,events=self.run_worker();state=next(item[1] for item,_ in events.rows if item[0]=='state');stamp=state['_power_observed_at']
   with tempfile.TemporaryDirectory() as d:
-   c=engine.Controller(pathlib.Path(d)/'settings.json',offline_only=True);c.events=queue.Queue();self.clock.now=stamp+3;c.events.put(('state',state));snapshot=c.snapshot()['state'];self.assertEqual(snapshot['status'],'stale');self.assertEqual(snapshot['age_seconds'],3);self.assertIsNone(snapshot['forward_watts']);self.assertNotIn('_power_observed_at',snapshot);self.assertIn('_power_observed_at',state);c.events=None
+   c=engine.Controller(pathlib.Path(d)/'settings.json',offline_only=True);c.events=ReaderEvents();self.clock.now=stamp+3;c.events.put(('state',state));snapshot=c.snapshot()['state'];self.assertEqual(snapshot['status'],'stale');self.assertEqual(snapshot['age_seconds'],3);self.assertIsNone(snapshot['forward_watts']);self.assertNotIn('_power_observed_at',snapshot);self.assertIn('_power_observed_at',state);c.events=None
  def test_repeated_queued_updates_preserve_original_power_timestamp(self):
   _,events=self.run_worker();states=[item[1] for item,_ in events.rows if item[0]=='state'];stamp=states[0]['_power_observed_at'];self.assertEqual(states[-1]['_power_observed_at'],stamp)
   with tempfile.TemporaryDirectory() as d:
-   c=engine.Controller(pathlib.Path(d)/'settings.json',offline_only=True);c.events=queue.Queue()
+   c=engine.Controller(pathlib.Path(d)/'settings.json',offline_only=True);c.events=ReaderEvents()
    for delay,state in zip((3,5),states):
     self.clock.now=stamp+delay;c.events.put(('state',state));snapshot=c.snapshot()['state'];self.assertEqual(snapshot['status'],'stale');self.assertEqual(snapshot['age_seconds'],delay);self.assertIsNone(snapshot['forward_watts'])
    c.events=None

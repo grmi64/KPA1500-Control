@@ -1,5 +1,5 @@
 """Local, token-protected UI service. No radio/CAT sockets; opt-in USB startup."""
-import argparse,json,multiprocessing,secrets,signal,threading,re
+import argparse,os,json,multiprocessing,secrets,signal,threading,re
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
@@ -7,6 +7,34 @@ from engine import Controller,ports
 from discovery import Discovery
 from platform_paths import data_directory
 ROOT=Path(__file__).parent
+
+class LocalServer(ThreadingHTTPServer):
+ # Enforce the limit before ThreadingMixIn starts a new request thread.
+ max_requests=16
+ parent_pid=None
+ def __init__(self,*args,**kwargs):
+  self.slots=threading.BoundedSemaphore(self.max_requests)
+  super().__init__(*args,**kwargs)
+
+ def process_request(self,request,client_address):
+  if not self.slots.acquire(False):
+   self.shutdown_request(request)
+   return
+  try:
+   request.settimeout(5)
+   super().process_request(request,client_address)
+  except BaseException:
+   self.slots.release()
+   raise
+
+ def process_request_thread(self,request,client_address):
+  try:super().process_request_thread(request,client_address)
+  finally:self.slots.release()
+
+ def service_actions(self):
+  # A crashed Mac host cannot send SIGTERM. Use the same cleanup as Quit.
+  if self.parent_pid is not None and os.getppid()!=self.parent_pid:
+   raise KeyboardInterrupt
 
 def handler_for(controller,token,activate=None,simulate_discovery=False):
  discovery=Discovery(offline=simulate_discovery);dispatch=threading.Lock()
@@ -112,8 +140,12 @@ def handler_for(controller,token,activate=None,simulate_discovery=False):
  return Handler
 
 def main():
- parser=argparse.ArgumentParser();parser.add_argument('--http-port',type=int,default=51980);parser.add_argument('--no-browser',action='store_true');parser.add_argument('--demo',action='store_true');parser.add_argument('--settings',type=Path,default=data_directory()/'connection.json');args=parser.parse_args()
- controller=Controller(args.settings,offline_only=args.demo);token=secrets.token_urlsafe(24);server=ThreadingHTTPServer(('127.0.0.1',args.http_port),handler_for(controller,token));server.daemon_threads=True
+ parser=argparse.ArgumentParser();parser.add_argument('--parent-pid',type=int);parser.add_argument('--http-port',type=int,default=51980);parser.add_argument('--no-browser',action='store_true');parser.add_argument('--demo',action='store_true');parser.add_argument('--settings',type=Path,default=data_directory()/'connection.json');args=parser.parse_args()
+ if args.parent_pid is not None and os.getppid()!=args.parent_pid:return
+ controller=Controller(args.settings,offline_only=args.demo)
+ token=secrets.token_urlsafe(24)
+ server=LocalServer(('127.0.0.1',args.http_port),handler_for(controller,token))
+ server.parent_pid=args.parent_pid
  if args.demo:controller.connect({'mode':'simulator'})
  else:controller.startup()
  # SIGTERM closes USB worker too; Quit should not leave a reader behind.
@@ -125,6 +157,6 @@ def main():
  finally:
   server.RequestHandlerClass.discovery.stop()
   thread=server.RequestHandlerClass.discovery.thread
-  if thread:thread.join(5)
   server.server_close();controller.disconnect()
+  if thread:thread.join(.5)
 if __name__=='__main__':multiprocessing.freeze_support();main()

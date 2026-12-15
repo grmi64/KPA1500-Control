@@ -3,6 +3,7 @@ import glob,json,multiprocessing,queue,threading,time,uuid,signal
 from pathlib import Path
 from protocol import Session
 from version import VERSION
+from reader_mailbox import ReaderEvents, Slot
 from transport import SerialTransport,TCPTransport,tcp_endpoint,BAUDS
 from simulator import SimulatorTransport
 from platform_paths import ports,serial_port
@@ -14,7 +15,9 @@ class StopFlag:
  # No process-shared condition lock can be stranded by a terminating reader.
  def __init__(self):self.value=multiprocessing.Value('b',0,lock=False)
  def set(self):self.value.value=1
- def is_set(self):return bool(self.value.value)
+ def is_set(self):
+  parent=multiprocessing.parent_process()
+  return bool(self.value.value) or (parent is not None and not parent.is_alive())
  def wait(self,seconds):
   deadline=time.monotonic()+seconds
   while not self.is_set() and time.monotonic()<deadline:time.sleep(min(.025,max(0,deadline-time.monotonic())))
@@ -22,8 +25,6 @@ class StopFlag:
 def worker_main(config,events,commands,stop):
  signal.signal(signal.SIGINT,signal.SIG_IGN)
  signal.signal(signal.SIGTERM,signal.SIG_DFL)
- # State is disposable on shutdown; never wait for an undrained UI queue.
- events.cancel_join_thread()
  transport=None;completion=config.get('_completion');outcome=[];startup_result=None
  try:
   demo=config['mode']=='simulator'
@@ -83,20 +84,19 @@ def worker_main(config,events,commands,stop):
   try:
    if transport:transport.close()
   finally:
-   # The disposable telemetry Queue may lose its feeder buffer on exit. A single
-   # small completion record uses a separate pipe and never waits for queue drain.
+   # Final outcomes survive even if the last telemetry publication failed.
    if completion:
-    # Preserve a known startup outcome even if its queue event was lost and a
+    # Preserve a known startup outcome even if its event was lost and a
     # later telemetry failure ends the reader. Connection loss is a separate error.
     if startup_result is not None:outcome.insert(0,('action',startup_result))
     try:completion.send(outcome)
     except (BrokenPipeError,EOFError,OSError):pass
-    finally:completion.close()
+
 
 class Controller:
  def __init__(self,settings,offline_only=False,read_only=False,manual_connect=False):
   self.offline_only=offline_only;self.read_only=read_only;self.manual_connect=manual_connect;self.launch_pending=False
-  self.settings=Path(settings);self.guard=threading.RLock();self.operation=threading.Lock();self.worker=None;self.events=None;self.completion=None;self.worker_finished=False;self.commands=None;self.stop=None;self.generation=uuid.uuid4().hex;self.received=0;self.state={};self.action_log=[];self.fault_log=[];self.last_fault=None
+  self.settings=Path(settings);self.guard=threading.RLock();self.operation=threading.Lock();self.worker=None;self.events=None;self.completion=None;self.worker_finished=False;self.commands=None;self.stop=None;self.generation=uuid.uuid4().hex;self.received=0;self.state={};self.action_log=[];self.fault_log=[]
   self.config={'mode':'usb','port':'','baud':230400,'auto_connect':False,'share_readings':False,'share_controls':False,'share_power':False,'host':'','tcp_port':1500,'wake_mac':'','wake_broadcast':'255.255.255.255'}
   try:
    saved=json.loads(self.settings.read_text());saved=saved if isinstance(saved,dict) else {};self.config.update({k:saved[k] for k in ('port','baud','host','tcp_port','wake_mac','wake_broadcast') if k in saved});self.config['auto_connect']=saved.get('auto_connect') is True;self.config['share_readings']=saved.get('share_readings') is True;self.config['share_controls']=saved.get('share_controls') is True and self.config['share_readings'];self.config['share_power']=saved.get('share_power') is True and self.config['share_readings']
@@ -148,13 +148,11 @@ class Controller:
    if self.worker.is_alive():self.worker.terminate();self.worker.join(timeout=1)
    if self.worker.is_alive():self.worker.kill();self.worker.join(timeout=1)
    if self.worker.is_alive():raise RuntimeError('Amplifier worker did not stop. Close the app before reconnecting.')
-   self.worker=None
-  for channel in (self.events,self.commands):
-   if channel:channel.cancel_join_thread();channel.close()
-  self.events=None;self.commands=None
-  if self.completion:self.completion.close();self.completion=None
-  self.worker_finished=False
   with self.guard:
+   self.worker=None
+   if self.commands:self.commands.cancel_join_thread();self.commands.close()
+   self.events=None;self.commands=None;self.completion=None
+   self.worker_finished=False
    self.generation=uuid.uuid4().hex;self.clear('disconnected','Amplifier disconnected.');self.action_log=[]
  def connect(self,value,power_request=None):
   mode=value.get('mode');port=value.get('port',self.config['port']);baud=value.get('baud',self.config['baud']);host=value.get('host',self.config['host']);tcp_port=value.get('tcp_port',self.config['tcp_port'])
@@ -163,16 +161,19 @@ class Controller:
   if type(baud) is not int or baud not in BAUDS:raise ValueError('Select a supported baud rate.')
   if self.offline_only and mode!='simulator':raise ValueError('This session is offline simulation only. No hardware connection is allowed.')
   if mode=='usb':port=serial_port(port)
-  with self.operation:
+  # A power-on may already own guard. Never wait behind a disconnect
+  # holding operation and waiting for that same guard.
+  if not self.operation.acquire(blocking=power_request is None):
+   raise ValueError('A connection change is in progress. Nothing sent.')
+  try:
    if self.launch_pending:raise ValueError('A launch mode change is pending. No connection opened.')
    if mode!='simulator':self.save_settings(dict(mode=mode,port=port,baud=baud,host=host,tcp_port=tcp_port))
    self._disconnect();self.config.update(mode=mode,port=port,baud=baud,host=host,tcp_port=tcp_port)
    with self.guard:self.clear('connecting','Identifying amplifier…');self.state['demo']=mode=='simulator'
-   sender=None
    try:
-    self.events=multiprocessing.Queue();self.commands=multiprocessing.Queue(maxsize=8);self.stop=StopFlag()
-    self.completion,sender=multiprocessing.Pipe(duplex=False)
-    worker_config=dict(self.config,power_request=power_request,wake_request=bool(power_request and mode=='tcp'),_completion=sender,read_only=self.read_only)
+    self.events=ReaderEvents();self.commands=multiprocessing.Queue(maxsize=8);self.stop=StopFlag()
+    self.completion=Slot()
+    worker_config=dict(self.config,power_request=power_request,wake_request=bool(power_request and mode=='tcp'),_completion=self.completion,read_only=self.read_only)
     self.worker=multiprocessing.Process(target=worker_main,args=(worker_config,self.events,self.commands,self.stop),daemon=True)
     self.worker.start()
    except BaseException as exc:
@@ -182,34 +183,34 @@ class Controller:
     self._disconnect();self.stop=None
     with self.guard:self.clear('error','Amplifier reader could not start: '+(str(exc) or type(exc).__name__)+'. No automatic retry.')
     raise
-   finally:
-    if sender:sender.close()
+  finally:self.operation.release()
   return self.snapshot()
  def pump(self):
   pending=[]
+  worker=self.worker
+  exited=worker is not None and worker.pid is not None and not worker.is_alive()
   if self.events and not self.worker_finished:
-   for _ in range(100):
-    try:pending.append(self.events.get_nowait())
-    except queue.Empty:break
-  if self.completion:
-   finished=False
+   try:pending=self.events.take()
+   except queue.Empty:pass
+  if self.completion is not None:
    try:
-    if self.completion.poll():pending.extend(self.completion.recv());finished=True
-   except (EOFError,OSError):
-    # Windows can raise from poll itself when an abruptly stopped reader closes
-    # its pipe. Retire the channel, then handle worker death below as usual.
-    finished=True
-   finally:
-    if finished:
-     self.completion.close();self.completion=None;self.worker_finished=True
+    outcome=self.completion.take()
+    # Publication may have raced the first nonblocking read. Once the
+    # completion record exists the worker has finished writing events.
+    try:pending.extend(self.events.take())
+    except queue.Empty:pass
+    pending.extend(outcome)
+    self.worker_finished=True
+   except queue.Empty:pass
+   if self.worker_finished or exited:
+    self.completion=None;self.worker_finished=True
   for kind,data in pending:
-   if kind=='state':
+   if kind=='fault':
+    self.fault_log=([data]+self.fault_log)[:30]
+   elif kind=='state':
     self.state=dict(data);self.received=time.time()
     observed=self.state.pop('_power_observed_at',None)
     if observed is not None:self.state['age_seconds']=max(0,self.received-observed) if observed else None
-    fault=data.get('fault_code')
-    if fault and fault!='00' and fault!=self.last_fault:self.fault_log=([{'code':fault,'message':data.get('fault','Unknown fault'),'at':time.time()}]+self.fault_log)[:30]
-    self.last_fault=fault
    elif kind=='action':
     self.action_log=[data]+[a for a in self.action_log if a['id']!=data['id']];self.action_log=self.action_log[:30]
    elif kind=='identity':
@@ -219,10 +220,7 @@ class Controller:
     except (OSError,ValueError):pass
    elif kind=='terminal':self.state=data;self.received=time.time()
    elif kind=='error':self.clear('error',data)
-  worker=self.worker
-  # A published Process can still be inside start(), before it has a PID.
-  # Keep serving connecting state; an unstarted process has not exited.
-  if worker and worker.pid is not None and not worker.is_alive():
+  if exited:
    if self.state['status'] not in ('error','disconnected','powered_off'):self.clear('error','Amplifier reader stopped (exit code '+str(worker.exitcode)+'). Reconnect when ready.')
    for action in self.action_log:
     if action['status']=='queued':action.update(status='failed',message=self.state.get('message','Amplifier reader stopped. Request was not confirmed; no automatic retry.'))

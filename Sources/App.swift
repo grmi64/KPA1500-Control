@@ -54,7 +54,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
         let task = Process(); task.executableURL = resources.appendingPathComponent("amp-engine/amp-engine")
         var args = ["--no-browser","--http-port","51980"]
         if CommandLine.arguments.contains("--demo") { args.append("--demo") }
-        task.arguments = args
+        task.arguments = args + ["--parent-pid", String(getpid())]
         task.environment = ProcessInfo.processInfo.environment.merging(["PYTHONDONTWRITEBYTECODE":"1","PYTHONUNBUFFERED":"1"]) { _,new in new }
         let pipe = Pipe(); task.standardOutput = pipe
         task.standardError = FileHandle.standardError

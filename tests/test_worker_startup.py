@@ -5,9 +5,7 @@ sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]/'Sources'))
 import engine,power
 
 class DroppedEvents:
- def cancel_join_thread(self):pass
  def put(self,item):pass
- def get_nowait(self):raise queue.Empty
 
 def offline_failed_worker(config,events,commands,stop):
  # Drop all telemetry-queue events to reproduce teardown loss deterministically.
@@ -35,19 +33,17 @@ class StartupExitTests(unittest.TestCase):
  def test_launch_failure_cleans_resources_reports_error_and_allows_manual_recovery(self):
   for failure_phase in ('constructor','start'):
    with self.subTest(failure_phase=failure_phase),tempfile.TemporaryDirectory() as directory:
-    c=engine.Controller(pathlib.Path(directory)/'settings.json',offline_only=True);queues=[];pipes=[]
-    original_queue=engine.multiprocessing.Queue;original_pipe=engine.multiprocessing.Pipe
+    c=engine.Controller(pathlib.Path(directory)/'settings.json',offline_only=True);queues=[]
+    original_queue=engine.multiprocessing.Queue
     def make_queue(*a,**kw):
      q=original_queue(*a,**kw);queues.append(q);return q
-    def make_pipe(*a,**kw):
-     ends=original_pipe(*a,**kw);pipes.extend(ends);return ends
     worker=Mock();worker.pid=None;worker.start.side_effect=OSError('Synthetic launch failure')
     try:
-     with patch('engine.multiprocessing.Queue',side_effect=make_queue),patch('engine.multiprocessing.Pipe',side_effect=make_pipe),patch('engine.multiprocessing.Process',side_effect=OSError('Synthetic launch failure') if failure_phase=='constructor' else None,return_value=worker) as process,patch('socket.socket',side_effect=AssertionError('Network access forbidden')):
+     with patch('engine.multiprocessing.Queue',side_effect=make_queue),patch('engine.multiprocessing.Process',side_effect=OSError('Synthetic launch failure') if failure_phase=='constructor' else None,return_value=worker) as process,patch('socket.socket',side_effect=AssertionError('Network access forbidden')):
       with self.assertRaisesRegex(OSError,'Synthetic launch failure'):c.connect(dict(mode='simulator'))
       snap=c.snapshot();self.assertEqual(snap['state']['status'],'error');self.assertIn('Synthetic launch failure',snap['state']['message']);self.assertTrue(snap['state']['demo'])
       self.assertIsNone(c.worker);self.assertIsNone(c.events);self.assertIsNone(c.commands);self.assertIsNone(c.completion);self.assertIsNone(c.stop)
-      self.assertTrue(all(q._closed for q in queues));self.assertTrue(all(x.closed for x in pipes));process.assert_called_once();self.assertEqual(snap['actions'],[])
+      self.assertTrue(all(q._closed for q in queues));process.assert_called_once();self.assertEqual(snap['actions'],[])
      c.connect(dict(mode='simulator'));deadline=time.monotonic()+5
      while c.snapshot()['state']['status']!='live' and time.monotonic()<deadline:time.sleep(.02)
      self.assertEqual(c.snapshot()['state']['status'],'live')
